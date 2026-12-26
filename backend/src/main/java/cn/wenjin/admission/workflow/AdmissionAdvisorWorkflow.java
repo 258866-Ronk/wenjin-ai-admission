@@ -124,11 +124,18 @@ public class AdmissionAdvisorWorkflow {
             ensureNotCancelled(ctx);
 
             node(ctx, "data_resolving", "正在锁定数据版本并检查覆盖");
-            if (ctx.datasetVersion == null || ctx.datasetVersion.isBlank())
-                ctx.datasetVersion = data.activeDatasetVersion(ctx.profile.province(), ctx.profile.examYear());
             var candidateSet = data.resolveCandidates(ctx.profile.province(), ctx.profile.examYear(),
                     ctx.profile.subjectType(), ctx.profile.batch());
             ctx.candidates = candidateSet.records();
+            // A supplement can have a different version from the global seed.
+            List<String> versions = ctx.candidates.stream().map(AdmissionRecord::datasetVersion)
+                    .distinct().sorted().toList();
+            String resolved = versions.isEmpty() ? data.activeDatasetVersion(ctx.profile.province(), candidateSet.dataYear())
+                    : versions.size() == 1 ? versions.getFirst() : "mixed-" + Ids.sha256(Jsons.write(versions));
+            if (lockedDataset != null && !lockedDataset.isBlank() && !lockedDataset.equals(resolved)) {
+                throw new IllegalStateException("参考数据版本已变更，请重新提交咨询");
+            }
+            ctx.datasetVersion = resolved;
             var coverage = data.coverage(ctx.profile.province(), candidateSet.dataYear());
             if (ctx.candidates.isEmpty()) {
                 var availableProvinces = data.availableRecommendationProvinces(ctx.profile.examYear(), ctx.profile.subjectType());
@@ -154,7 +161,7 @@ public class AdmissionAdvisorWorkflow {
             ctx.currentNode = "retrieval_completed";
             ctx.evidence = ctx.candidates.stream().map(record -> new EvidenceItem("admission:" + record.id(),
                     record.dataType(), record.schoolName() + " " + safe(record.majorName()),
-                    evidenceExcerpt(record), record.sourceId(), record.sourceUrl(), null, ctx.datasetVersion)).toList();
+                    evidenceExcerpt(record), record.sourceId(), record.sourceUrl(), null, record.datasetVersion())).toList();
             events.publish(runId, "retrieval_completed", Map.of("recordCount", ctx.candidates.size(),
                     "evidenceCount", ctx.evidence.size(), "requestedYear", candidateSet.requestedYear(),
                     "dataYear", candidateSet.dataYear(), "historicalFallback", candidateSet.historicalFallback()));
