@@ -13,6 +13,6 @@ jobs:
           distribution: temurin
           java-version: '21'
           cache: maven
-      - name: Check recovery, Redis queue and admissions coverage
+      - name: Run backend tests including recovery, data import and coverage
         working-directory: backend
-        run: mvn -B -ntp test -Dtest=WorkflowRecoveryTest,AdmissionAdvisorWorkflowRedisQueueTest,WorkflowApiIntegrationTest
+        run: mvn -B -ntp test
