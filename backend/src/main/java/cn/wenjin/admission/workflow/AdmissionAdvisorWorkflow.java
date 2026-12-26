@@ -180,7 +180,8 @@ public class AdmissionAdvisorWorkflow {
             ensureNotCancelled(ctx);
 
             node(ctx, "report_generating", "正在生成结构化咨询报告");
-            String coverageText = "参考数据年份 " + candidateSet.dataYear() + " 年，共 " + coverage.totalRecords() + " 条事实记录";
+            String coverageText = "参考数据年份 " + candidateSet.dataYear() + " 年，共 " + coverage.totalRecords()
+                    + " 条事实记录，本次匹配 " + ctx.candidates.size() + " 条候选记录";
             if (!ctx.dataWarnings.isEmpty()) coverageText += "；" + String.join("；", ctx.dataWarnings);
             Report report = reports.generate(runId, ctx.profile, ctx.datasetVersion, ctx.scored, ctx.ruleResults,
                     ctx.riskItems, ctx.evidence, ctx.tierSummary, coverageText);
@@ -291,15 +292,41 @@ public class AdmissionAdvisorWorkflow {
     }
 
     private void dispatchRecovered(RunRepository.RecoverableRun run, Runnable completion) {
-        dispatch(run.id(), () -> {
-            try {
-                AdvisorRunState state = Jsons.read(run.stateOrProfileJson(), AdvisorRunState.class);
-                execute(run.id(), run.conversationId(), run.userId(), state.profile(), state.datasetVersion());
-            } catch (Exception stateError) {
-                StudentProfile profile = Jsons.read(run.stateOrProfileJson(), StudentProfile.class);
-                execute(run.id(), run.conversationId(), run.userId(), profile, null);
+        dispatch(run.id(), () -> restoreAndExecute(run), completion);
+    }
+
+    // A freshly queued job stores a StudentProfile. A checkpoint wraps it in
+    // AdvisorRunState. Never retry execution as a different JSON format.
+    void restoreAndExecute(RunRepository.RecoverableRun run) {
+        StudentProfile profile;
+        String dataset = null;
+        try {
+            String json = run.stateOrProfileJson();
+            var fields = Jsons.objectMap(json);
+            if (fields.containsKey("profile") || fields.containsKey("runId")) {
+                AdvisorRunState state = Jsons.read(json, AdvisorRunState.class);
+                if (!run.id().equals(state.runId()) || !run.conversationId().equals(state.conversationId())
+                        || !run.userId().equals(state.userId()) || state.profile() == null
+                        || state.profile().id() == null || !state.profile().id().equals(state.profileId())) {
+                    throw new IllegalArgumentException("Checkpoint does not match run");
+                }
+                profile = state.profile();
+                dataset = state.datasetVersion();
+            } else {
+                profile = Jsons.read(json, StudentProfile.class);
             }
-        }, completion);
+            if (profile == null || profile.id() == null || profile.id().isBlank()
+                    || !run.userId().equals(profile.userId())) {
+                throw new IllegalArgumentException("Invalid profile");
+            }
+        } catch (RuntimeException invalidSnapshot) {
+            String message = "任务快照损坏或与当前任务不一致，请重新提交";
+            if (runs.failRecovery(run.id(), message)) {
+                events.publish(run.id(), "run_failed", Map.of("category", "INVALID_SNAPSHOT", "message", message));
+            }
+            return;
+        }
+        execute(run.id(), run.conversationId(), run.userId(), profile, dataset);
     }
 
     private void dispatch(String runId, Runnable work, Runnable completion) {
