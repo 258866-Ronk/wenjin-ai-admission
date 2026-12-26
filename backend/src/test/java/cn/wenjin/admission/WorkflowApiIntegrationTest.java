@@ -82,6 +82,7 @@ class WorkflowApiIntegrationTest {
                 "GET", null, headers));
         assertThat(report.path("dataCoverage").asText())
                 .contains("参考数据年份 2025 年")
+                .contains("本次匹配 " + report.path("evidence").size() + " 条候选记录")
                 .contains("2026 年暂无可用于院校推荐的录取记录")
                 .contains("不能视为 2026 年录取线");
         assertThat(report.path("balancedPlan").path("items").size()).isPositive();
@@ -117,6 +118,11 @@ class WorkflowApiIntegrationTest {
         assertThat(report.path("profile").path("rank").isNull()).isTrue();
         assertThat(report.path("dataCoverage").asText()).contains("参考数据年份 2025 年");
         assertThat(report.path("balancedPlan").path("items").size()).isEqualTo(3);
+        assertThat(report.path("datasetVersion").asText()).isEqualTo("demo-2025-v2");
+        assertThat(report.path("evidence").size()).isPositive();
+        for (JsonNode item : report.path("evidence")) {
+            assertThat(item.path("datasetVersion").asText()).isEqualTo("demo-2025-v2");
+        }
         boolean hasLaw = false;
         for (JsonNode item : report.path("balancedPlan").path("items")) {
             hasLaw |= item.path("record").path("majorName").asText().contains("法学");
