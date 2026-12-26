@@ -118,6 +118,11 @@ class WorkflowApiIntegrationTest {
         assertThat(report.path("profile").path("rank").isNull()).isTrue();
         assertThat(report.path("dataCoverage").asText()).contains("参考数据年份 2025 年");
         assertThat(report.path("balancedPlan").path("items").size()).isEqualTo(3);
+        assertThat(report.path("datasetVersion").asText()).isEqualTo("demo-2025-v2");
+        assertThat(report.path("evidence").size()).isPositive();
+        for (JsonNode item : report.path("evidence")) {
+            assertThat(item.path("datasetVersion").asText()).isEqualTo("demo-2025-v2");
+        }
         boolean hasLaw = false;
         for (JsonNode item : report.path("balancedPlan").path("items")) {
             hasLaw |= item.path("record").path("majorName").asText().contains("法学");
